@@ -22,7 +22,7 @@ def sweep():
         d=disk[(ram.index(r)+pct.index(c)+pct.index(p)+pct.index(g)+pct.index(v)+temp.index(t))%10]
         out=diagnose(Sample(r,c,p,g,v,t,d,a))
         assert out.get('RAM',0)==(0 if r is None or r>=1024 else 3 if r<512 else 2)
-        assert out.get('Commit',0)==(0 if c is None or c<85 else 3 if c<95 else 2)
+        assert out.get('Commit',0)==(0 if c is None or c<85 else 3 if c>=95 else 2)
         assert ('VRAM' in out)==(v is not None and v>=90)
         assert ('GPU quente' in out)==(t is not None and t>=85)
         assert ('SSD' in out)==(d is not None and d<20)
