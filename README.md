@@ -2,6 +2,31 @@
 
 Utilitário local para Windows 11, Acer Nitro V15 ANV15-52-57MC: i5-13420H, RTX 4050 6 GB, 8 GB DDR5, SSD 512 GB. Sem elevação de privilégios, sem alteração de registro, serviços, pagefile, drivers, clocks ou plano de energia. Python 3.10+ (recomendado 3.12), tkinter e psutil. Não é um aumento garantido de FPS.
 
+## Monitoramento e relatório de sessão
+
+1. Se quiser acompanhar um jogo específico, selecione-o na lista e clique
+   **Proteger processo do jogo selecionado**. Sem isso, monitore o sistema em geral.
+2. Clique **Iniciar monitoramento (só leitura)**. Essa opção não fecha apps,
+   mesmo se houver caixas de fechamento marcadas. Habilite a consulta RTX
+   se quiser registrar a temperatura, uso e VRAM da GPU e o sensor estiver disponível.
+3. Clique **Encerrar sessão**. O painel salva CSV e HTML localmente; use
+   **Abrir último relatório** ou **Abrir relatórios** para ver o histórico.
+   Se o processo protegido sair, a sessão termina automaticamente.
+4. Se gravou FPS com o PresentMon, use **Gerar relatório de CSV…**, selecione
+   o CSV da sessão e anexe o CSV da mesma jogatina. O programa não instala,
+   inicia ou captura via PresentMon sozinho. Não confunda uso da GPU com FPS.
+
+O HTML registra mínimos, médias, picos, gráficos e alertas com sugestões
+de próximos testes. Dados ausentes aparecem como **Não medido**. Os discos
+são medidos em conjunto, não por jogo; não há sensor de CPU/ventoinha universal
+nesta versão. Não há servidor ou envio de telemetria.
+
+Também é possível gerar o HTML no terminal:
+
+```powershell
+py -3 -m session_report session.csv --presentmon captura.csv --process re4.exe --fps 60
+```
+
 ## Calibrador por jogo
 
 Use **Calibrar jogo** para comparar duas capturas do PresentMon e salvar um perfil de referência. Veja o [guia e o laboratório de 2 bilhões de combinações sintéticas](CALIBRADOR.md).

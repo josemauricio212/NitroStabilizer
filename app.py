@@ -2,10 +2,11 @@
 import csv, ctypes, os, queue, shutil, subprocess, threading, time, tkinter as tk
 from ctypes import wintypes as wt
 from pathlib import Path
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 import psutil
 from core import Sample, diagnose, ADVICE, ALLOW, may_close
 from calibration_ui import open_calibrator
+from session_report import generate, rate
 
 class Perf(ctypes.Structure):
     _fields_=[('cb',wt.DWORD)]+[(n,ctypes.c_size_t) for n in ('CommitTotal','CommitLimit','CommitPeak','PhysicalTotal','PhysicalAvailable','SystemCache','KernelTotal','KernelPaged','KernelNonpaged','PageSize')]+[(n,wt.DWORD) for n in ('HandleCount','ProcessCount','ThreadCount')]
@@ -70,12 +71,17 @@ def collect(use_gpu):
             if not d['username'] or d['username'].casefold()!=user or d['memory_info'] is None: continue
             rows.append((d['pid'],d['name'] or '',d['create_time'],d['memory_info'].rss/1024**2))
         except (psutil.Error,AttributeError,TypeError): continue
-    return s,m.total/1024**2,sorted(rows,key=lambda r:r[3],reverse=True),own_session
+    try:
+        counters = psutil.disk_io_counters()
+        disk_io = (counters.read_bytes, counters.write_bytes) if counters else None
+    except (OSError, RuntimeError, psutil.Error):
+        disk_io = None
+    return s,m.total/1024**2,sorted(rows,key=lambda r:r[3],reverse=True),own_session,(sum(cores)/len(cores) if cores else None, disk_io, time.monotonic())
 
 class App:
     def __init__(self,mode):
-        self.mode=mode; self.root=tk.Tk(); self.root.title('Nitro '+mode+' 3.0 | Acer Nitro V15'); self.root.geometry('850x660'); self.root.minsize(680,550)
-        self.root.configure(bg='#191c22'); self.stop=threading.Event(); self.q=queue.Queue(maxsize=1); self.use_gpu=threading.Event(); self.record=False; self.baseline=None; self.rows=[]; self.protected=None; self.last=None; self.log=None
+        self.mode=mode; self.root=tk.Tk(); self.root.title('Nitro '+mode+' 3.0 | Acer Nitro V15'); self.root.geometry('900x710'); self.root.minsize(760,630)
+        self.root.configure(bg='#191c22'); self.stop=threading.Event(); self.q=queue.Queue(maxsize=1); self.use_gpu=threading.Event(); self.record=False; self.baseline=None; self.rows=[]; self.protected=None; self.last=None; self.log=None; self.disk_baseline=None; self.game_name=None; self.last_report=None
         self.dir=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/('Nitro'+mode); self.dir.mkdir(parents=True,exist_ok=True)
         self.head=tk.Label(self.root,text='NITRO / '+mode.upper(),font=('Segoe UI',21,'bold'),bg='#191c22',fg='#ff6464'); self.head.pack(pady=(12,4))
         ttk.Label(self.root,text='Perfil 8 GB: pressão de memória e comparação antes/depois' if mode=='RAMControl' else 'Perfil RTX 4050: diagnóstico geral, sessão e telemetria').pack()
@@ -102,6 +108,10 @@ class App:
         self.start=ttk.Button(bottom,text='Ativar modo Gamer / registrar',command=self.activate); self.start.pack(side='left')
         self.end=ttk.Button(bottom,text='Encerrar sessão',command=self.deactivate,state='disabled'); self.end.pack(side='left',padx=8)
         ttk.Label(bottom,text='Sem encerramento forçado • sem limpeza de cache').pack(side='right')
+        monitor=ttk.Frame(self.root); monitor.pack(fill='x',padx=14,pady=(0,9))
+        self.observe=ttk.Button(monitor,text='Iniciar monitoramento (só leitura)',command=lambda:self.activate(True)); self.observe.pack(side='left')
+        self.report_button=ttk.Button(monitor,text='Abrir último relatório',command=self.show_report,state='disabled'); self.report_button.pack(side='left',padx=8)
+        ttk.Button(monitor,text='Gerar relatório de CSV…',command=self.offline_report).pack(side='left')
         self.root.protocol('WM_DELETE_WINDOW',self.shutdown); threading.Thread(target=self.worker,daemon=True).start(); self.root.after(250,self.poll)
     def open_settings(self,uri):
         try: os.startfile(uri)
@@ -122,8 +132,9 @@ class App:
         if not selected: return
         pid=int(selected[0]); row=next((x for x in self.rows if x[0]==pid),None)
         if row: self.protected=(row[0],row[2]); self.status.set('Jogo protegido: '+row[1]+' (PID '+str(pid)+')')
-    def activate(self):
-        chosen={n for n,v in self.choices.items() if v.get()}
+    def activate(self, only_monitor=False):
+        if self.record: return
+        chosen=set() if only_monitor else {n for n,v in self.choices.items() if v.get()}
         if chosen and not self.protected: messagebox.showinfo('Proteção','Selecione o processo do jogo e clique em Proteger antes de fechar apps.'); return
         if self.protected:
             try:
@@ -131,23 +142,55 @@ class App:
             except (psutil.Error,RuntimeError): self.protected=None; messagebox.showwarning('Jogo','Selecione novamente o processo do jogo.'); return
         if chosen and not messagebox.askyesno('Confirmar','Salve documentos e encerre chamadas. Solicitar fechamento normal dos apps marcados? Apps não serão reabertos automaticamente.'): return
         self.baseline=self.last.ram if self.last else None
-        count=0; me=psutil.Process(); myuser=me.username().casefold(); mysession=session(me.pid)
-        for pid,name,created,ram in self.rows:
+        count=0
+        if chosen:
+            me=psutil.Process(); myuser=me.username().casefold(); mysession=session(me.pid)
+        for pid,name,created,ram in (self.rows if chosen else ()):
             if name.casefold() not in chosen: continue
             try:
                 p=psutil.Process(pid); sess=session(pid)
                 if may_close(p.name(),chosen,p.username().casefold()==myuser,mysession is not None and sess==mysession,p.create_time()==created,self.protected is not None and pid==self.protected[0],pid==me.pid): count+=close_windows(pid,created)
             except (psutil.Error,OSError): continue
         self.log=self.dir/('session_'+time.strftime('%Y%m%d_%H%M%S')+'_'+str(time.time_ns())+'.csv')
-        self.record=True; self.start.configure(state='disabled'); self.end.configure(state='normal'); self.status.set(f'Sessão ativa. {count} pedidos de fechamento; confira apps na bandeja.')
+        self.disk_baseline=None
+        self.game_name=next((r[1] for r in self.rows if self.protected and (r[0],r[2])==self.protected),None)
+        self.record=True; self.start.configure(state='disabled'); self.observe.configure(state='disabled'); self.end.configure(state='normal')
+        self.status.set('Monitoramento ativo, sem fechar aplicativos.' if only_monitor else f'Sessão ativa. {count} pedidos de fechamento.')
     def deactivate(self):
-        self.record=False; self.start.configure(state='normal'); self.end.configure(state='disabled'); self.status.set('Sessão encerrada. Nenhum ajuste persistente; reabra apps manualmente.')
+        self.record=False; self.start.configure(state='normal'); self.observe.configure(state='normal'); self.end.configure(state='disabled')
+        if not self.log or not self.log.exists():
+            self.status.set('Sessão sem amostras. Tente monitorar por alguns segundos.')
+            return
+        try:
+            self.last_report=generate(self.log)
+            self.report_button.configure(state='normal')
+            self.status.set('Relatório HTML salvo. Clique em Abrir último relatório.')
+        except (OSError, UnicodeError, ValueError, csv.Error) as error:
+            self.status.set(f'CSV mantido; não foi possível gerar HTML: {error}')
+    def show_report(self):
+        if not self.last_report: return
+        try: os.startfile(str(self.last_report))
+        except OSError as error: self.status.set(f'Não foi possível abrir o relatório: {error}')
+    def offline_report(self):
+        log=filedialog.askopenfilename(parent=self.root,title='Selecione o CSV da sessão Nitro',initialdir=self.dir,filetypes=[('CSV','*.csv')])
+        if not log: return
+        frames=None
+        if messagebox.askyesno('Anexar FPS','Quer anexar o CSV do PresentMon da mesma sessão?',parent=self.root):
+            frames=filedialog.askopenfilename(parent=self.root,title='Selecione a captura PresentMon',filetypes=[('CSV','*.csv')])
+            if not frames: return
+        try:
+            target=Path(log).with_name(Path(log).stem+'_com_fps.html') if frames else None
+            self.last_report=generate(log,frames=frames,output=target)
+            self.report_button.configure(state='normal')
+            self.show_report()
+        except (OSError, UnicodeError, ValueError, csv.Error) as error:
+            messagebox.showerror('Relatório',str(error),parent=self.root)
     def poll(self):
         try: item=self.q.get_nowait()
         except queue.Empty: item=None
         if isinstance(item,str): self.status.set('Falha de coleta: '+item)
         elif item is not None:
-            s,total,rows,_=item; self.rows=rows; self.last=s
+            s,total,rows,_,(cpu_total,disk_io,tick)=item; self.rows=rows; self.last=s
             def fmt(x,unit='%'): return 'N/D' if x is None else f'{x:.0f}{unit}'
             self.metrics.configure(text=f'RAM disponível: {fmt(s.ram," MiB")} / {total:.0f} MiB   |   Commit: {fmt(s.commit)}\nCPU pico lógico: {fmt(s.cpu)}   |   GPU: {fmt(s.gpu)}   |   VRAM: {fmt(s.vram)}   |   GPU: {fmt(s.temp," °C")}\nSSD livre: {fmt(s.disk," GiB")}   |   Tomada: {"Sim" if s.ac is True else "Não" if s.ac is False else "N/D"}')
             if self.record and self.baseline is not None and s.ram is not None:
@@ -155,7 +198,7 @@ class App:
             if self.record and self.mode=='Stabilizer' and self.protected:
                 try:
                     if psutil.Process(self.protected[0]).create_time()!=self.protected[1]: raise psutil.NoSuchProcess(self.protected[0])
-                except psutil.NoSuchProcess: self.deactivate(); self.status.set('Jogo encerrado; sessão finalizada automaticamente.')
+                except psutil.NoSuchProcess: self.deactivate(); self.protected=None
                 except psutil.Error: pass
             alerts=diagnose(s); keys=sorted(alerts,key=alerts.get,reverse=True)
             self.warn.configure(text='\n'.join(k+': '+ADVICE[k] for k in keys[:3]) if keys else 'Sem alertas nas métricas disponíveis; dados ausentes não significam normalidade.')
@@ -168,11 +211,20 @@ class App:
                     new=not self.log.exists()
                     with self.log.open('a',newline='',encoding='utf-8') as f:
                         w=csv.writer(f)
-                        if new: w.writerow(['timestamp','available_mib','commit_pct','cpu_peak_pct','gpu_pct','vram_pct','gpu_temp_c','ssd_free_gib','ac','alerts'])
-                        w.writerow([time.strftime('%Y-%m-%dT%H:%M:%S'),s.ram,s.commit,s.cpu,s.gpu,s.vram,s.temp,s.disk,s.ac,';'.join(keys)])
+                        if new: w.writerow(['timestamp','available_mib','commit_pct','cpu_peak_pct','gpu_pct','vram_pct','gpu_temp_c','ssd_free_gib','ac','alerts','cpu_total_pct','ram_used_pct','game','game_rss_mib','disk_read_mibs','disk_write_mibs'])
+                        previous,last_tick=self.disk_baseline or (None,tick)
+                        read,write=rate(previous,disk_io,tick-last_tick)
+                        self.disk_baseline=(disk_io,tick)
+                        rss=next((r[3] for r in rows if self.protected and (r[0],r[2])==self.protected),None)
+                        ram_used=100*(1-s.ram/total) if total>0 and s.ram is not None else None
+                        w.writerow([time.strftime('%Y-%m-%dT%H:%M:%S'),s.ram,s.commit,s.cpu,s.gpu,s.vram,s.temp,s.disk,s.ac,';'.join(keys),cpu_total,ram_used,self.game_name,rss,read,write])
                 except OSError as e: self.deactivate(); self.status.set('Não foi possível salvar CSV: '+str(e))
         self.root.after(250,self.poll)
-    def shutdown(self): self.stop.set(); self.root.destroy()
+    def shutdown(self):
+        self.stop.set()
+        if self.record:
+            self.deactivate()
+        self.root.destroy()
     def run(self): self.root.mainloop()
 
 def main(mode):
