@@ -1,6 +1,34 @@
 # NitroStabilizer 3.0
 
-Utilitário local para Windows 11, Acer Nitro V15 ANV15-52-57MC: i5-13420H, RTX 4050 6 GB, 8 GB DDR5, SSD 512 GB. Sem elevação de privilégios, sem alteração de registro, serviços, pagefile, drivers, clocks ou plano de energia. Python 3.10+ (recomendado 3.12), tkinter e psutil. Não é um aumento garantido de FPS.
+Utilitário local para Windows 11, Acer Nitro V15 ANV15-52-57MC: i5-13420H, RTX 4050 6 GB, 8 GB DDR5, SSD 512 GB. Sem elevação de privilégios, sem alteração de registro, serviços, pagefile, drivers, clocks na interface de monitoramento. Python 3.10+ (recomendado 3.12), tkinter e psutil. Não é um aumento garantido de FPS.
+
+## Nitro no canto
+
+Abra **ABRIR_CANTO.cmd**, ou clique em **Painel de canto** na janela principal.
+O painel fica no canto superior direito com CPU e RAM ao vivo. Arraste pelo
+rótulo NITRO se quiser mudá-lo de lugar. Para ver por cima do jogo, use o modo
+janela sem bordas; tela cheia exclusiva pode ocultá-lo.
+
+- **Monitor:** padrão de cada abertura. Não aplica plano novo.
+- **Jogo:** seleciona **Equilibrado**. **Silencioso** seleciona **Economia de
+  energia**, se disponibilizado pelo Windows. São planos já existentes;
+  não são perfis de ventoinha do NitroSense.
+- **Automático:** em **Opções**, selecione o .exe real do jogo e ative o modo.
+  Na tomada, aplica Equilibrado depois de ~4 segundos com o jogo em foco.
+  Depois de ~6 segundos fora do jogo, ou logo após desconectar o carregador,
+  restaura o plano anterior. Se Equilibrado já estava ativo, não há troca.
+- Volte a **Monitor** ou feche o painel para restaurar. Se o programa for
+  interrompido à força, reabra para recuperar o plano se ele ainda for o
+  aplicado pelo painel. Se você mudou o plano fora do Nitro, ele não o
+  sobrescreve. Também é possível voltar pelo Painel de Controle do Windows.
+
+O painel de canto nunca fecha apps, não se injeta no jogo, não mexe em BIOS,
+ventoinhas, prioridade, RAM ou drivers e não baixa nada por conta própria
+durante a execução. A primeira instalação usa o mesmo ambiente Python do app.
+A opção automática vale só para a sessão. A única mudança de sistema pode ser
+o plano de energia documentado pelo [Microsoft Powercfg](https://learn.microsoft.com/pt-br/windows-hardware/design/device-experiences/powercfg-command-line-options).
+Planos ausentes ou uma troca recusada pelo Windows não são contornados.
+Não há ganho de FPS garantido. **Abrir histórico de ajustes** mostra o registro local do painel. Para relatório de desempenho, use a interface completa.
 
 ## Monitoramento e relatório de sessão
 
@@ -48,4 +76,4 @@ Python test_core.py: 2 milhões de estados sintéticos do motor de regras, 3 tes
 - NVIDIA: https://nvidia.custhelp.com/app/answers/detail/a_id/3751/kw/platform
 - Intel PresentMon (medição externa de FPS/frametime): https://game.intel.com/us/intel-presentmon/
 
-Perfil Stabilizer: encerramento automático da sessão quando o processo protegido termina e atalho de configurações gráficas. O novo aplicativo não aplica prioridade ou plano de energia; escolha o perfil no NitroSense manualmente.
+Perfil Stabilizer: encerramento automático da sessão quando o processo protegido termina e atalho de configurações gráficas. A interface principal não aplica prioridade ou plano de energia. A opção Nitro no canto pode alternar somente entre os planos descritos acima.

@@ -91,6 +91,9 @@ class App:
         ttk.Button(bar,text='Abrir Modo de Jogo',command=lambda:self.open_settings('ms-settings:gaming-gamemode')).pack(side='right')
         if mode=='Stabilizer': ttk.Button(bar,text='Gráficos / GPU',command=lambda:self.open_settings('ms-settings:display-advancedgraphics')).pack(side='right')
         if mode=='Stabilizer': ttk.Button(bar,text='Calibrar jogo',command=lambda:open_calibrator(self.root,self.dir)).pack(side='right',padx=5)
+        if mode=='Stabilizer':
+            ttk.Button(bar,text='Painel de canto',command=self.open_corner).pack(side='left',padx=8)
+
         self.delta=ttk.Label(self.root,text='RAM antes/depois: aguardando sessão'); self.delta.pack()
         self.status=tk.StringVar(value='Nenhum ajuste aplicado.'); ttk.Label(self.root,textvariable=self.status,wraplength=750).pack(fill='x',padx=14,pady=5)
         self.warn=tk.Label(self.root,text='',bg='#191c22',fg='#ffcc80',wraplength=760,justify='left'); self.warn.pack(fill='x',padx=14)
@@ -113,6 +116,13 @@ class App:
         self.report_button=ttk.Button(monitor,text='Abrir último relatório',command=self.show_report,state='disabled'); self.report_button.pack(side='left',padx=8)
         ttk.Button(monitor,text='Gerar relatório de CSV…',command=self.offline_report).pack(side='left')
         self.root.protocol('WM_DELETE_WINDOW',self.shutdown); threading.Thread(target=self.worker,daemon=True).start(); self.root.after(250,self.poll)
+    def open_corner(self):
+        import subprocess, sys
+        try:
+            subprocess.Popen([sys.executable,str(Path(__file__).with_name('canto.py'))])
+        except OSError as error:
+            self.status.set(str(error))
+
     def open_settings(self,uri):
         try: os.startfile(uri)
         except OSError as e: self.status.set('Não abriu configurações: '+str(e))
