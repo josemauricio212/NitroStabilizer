@@ -1,9 +1,0 @@
-test_missing (__main__.Tests.test_missing) ... ok
-test_policy (__main__.Tests.test_policy) ... ok
-test_ram (__main__.Tests.test_ram) ... ok
-
-----------------------------------------------------------------------
-Ran 3 tests in 0.001s
-
-OK
-{'synthetic_states': 2000000, 'failed_assertions': 0, 'seconds': 6.6, 'scope': 'Rule engine only; not Windows or real games.'}

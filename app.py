@@ -4,7 +4,7 @@ from ctypes import wintypes as wt
 from pathlib import Path
 from tkinter import ttk, messagebox, filedialog
 import psutil
-from core import Sample, diagnose, ADVICE, ALLOW, may_close
+from core import Sample, diagnose, ADVICE, ALLOW, may_close, parse_nvidia, table_order
 from calibration_ui import open_calibrator
 from session_report import generate, rate
 
@@ -48,12 +48,7 @@ def nvidia():
     if not exe: return None,None,None
     try:
         proc=subprocess.run([exe,'--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu','--format=csv,noheader,nounits'],capture_output=True,text=True,timeout=2,creationflags=subprocess.CREATE_NO_WINDOW,check=True)
-        for line in csv.reader(proc.stdout.splitlines()):
-            if len(line)!=5 or '4050' not in line[0]: continue
-            def val(s):
-                try: return float(s.strip())
-                except ValueError: return None
-            gpu,used,total,temp=map(val,line[1:]); return gpu,used/total*100 if used is not None and total and total>0 else None,temp
+        return parse_nvidia(proc.stdout)
     except (OSError,subprocess.SubprocessError): pass
     return None,None,None
 
@@ -80,8 +75,9 @@ def collect(use_gpu):
 
 class App:
     def __init__(self,mode):
-        self.mode=mode; self.root=tk.Tk(); self.root.title('Nitro '+mode+' 3.0 | Acer Nitro V15'); self.root.geometry('900x710'); self.root.minsize(760,630)
+        self.mode=mode; self.root=tk.Tk(); self.root.title('Nitro '+mode+' 3.0 | Acer Nitro V15'); self.root.geometry('900x770'); self.root.minsize(760,700)
         self.root.configure(bg='#191c22'); self.stop=threading.Event(); self.q=queue.Queue(maxsize=1); self.use_gpu=threading.Event(); self.record=False; self.baseline=None; self.rows=[]; self.protected=None; self.last=None; self.log=None; self.disk_baseline=None; self.game_name=None; self.last_report=None
+        self.style_dark()
         self.dir=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/('Nitro'+mode); self.dir.mkdir(parents=True,exist_ok=True)
         self.head=tk.Label(self.root,text='NITRO / '+mode.upper(),font=('Segoe UI',21,'bold'),bg='#191c22',fg='#ff6464'); self.head.pack(pady=(12,4))
         ttk.Label(self.root,text='Perfil 8 GB: pressão de memória e comparação antes/depois' if mode=='RAMControl' else 'Perfil RTX 4050: diagnóstico geral, sessão e telemetria').pack()
@@ -97,8 +93,8 @@ class App:
         self.delta=ttk.Label(self.root,text='RAM antes/depois: aguardando sessão'); self.delta.pack()
         self.status=tk.StringVar(value='Nenhum ajuste aplicado.'); ttk.Label(self.root,textvariable=self.status,wraplength=750).pack(fill='x',padx=14,pady=5)
         self.warn=tk.Label(self.root,text='',bg='#191c22',fg='#ffcc80',wraplength=760,justify='left'); self.warn.pack(fill='x',padx=14)
-        ttk.Label(self.root,text='Processos da sua conta • RAM residente por processo (não somar como RAM total)').pack(anchor='w',padx=14)
-        self.table=ttk.Treeview(self.root,columns=('name','pid','ram'),show='headings',selectmode='browse',height=8)
+        ttk.Label(self.root,text='Processos da sua conta • RAM residente por processo (não somar) • selecionou um processo? a lista para de reordenar').pack(anchor='w',padx=14)
+        self.table=ttk.Treeview(self.root,columns=('name','pid','ram'),show='headings',selectmode='browse',height=6)
         for c,t,w in [('name','Processo',300),('pid','PID',90),('ram','RAM (MiB)',100)]: self.table.heading(c,text=t); self.table.column(c,width=w)
         self.table.pack(fill='both',expand=True,padx=14,pady=4)
         actions=ttk.Frame(self.root); actions.pack(fill='x',padx=14)
@@ -115,7 +111,7 @@ class App:
         self.observe=ttk.Button(monitor,text='Iniciar monitoramento (só leitura)',command=lambda:self.activate(True)); self.observe.pack(side='left')
         self.report_button=ttk.Button(monitor,text='Abrir último relatório',command=self.show_report,state='disabled'); self.report_button.pack(side='left',padx=8)
         ttk.Button(monitor,text='Gerar relatório de CSV…',command=self.offline_report).pack(side='left')
-        self.root.protocol('WM_DELETE_WINDOW',self.shutdown); threading.Thread(target=self.worker,daemon=True).start(); self.root.after(250,self.poll)
+        self.root.protocol('WM_DELETE_WINDOW',self.shutdown); threading.Thread(target=self.worker,daemon=True).start(); self.poll_id=self.root.after(250,self.poll)
     def open_corner(self):
         import subprocess, sys
         try:
@@ -123,6 +119,20 @@ class App:
         except OSError as error:
             self.status.set(str(error))
 
+    def style_dark(self):
+        bg,fg,panel,line,accent='#191c22','#e8ecf2','#232833','#3a4354','#ff6464'
+        st=ttk.Style(self.root)
+        try: st.theme_use('clam')
+        except tk.TclError: return
+        st.configure('.',background=bg,foreground=fg,fieldbackground=panel,bordercolor=line,lightcolor=bg,darkcolor=bg,font=('Segoe UI',9))
+        st.configure('TButton',background='#2c3340',foreground=fg,padding=(10,4))
+        st.map('TButton',background=[('disabled','#20242c'),('active','#3a4354')],foreground=[('disabled','#6b7380')])
+        st.configure('TCheckbutton',background=bg,foreground=fg,indicatorbackground=panel,indicatorforeground=fg)
+        st.map('TCheckbutton',background=[('active',bg)],indicatorbackground=[('selected',accent),('!selected',panel)])
+        st.configure('TLabelframe',background=bg,bordercolor=line); st.configure('TLabelframe.Label',background=bg,foreground='#ffcc80')
+        st.configure('Treeview',background=panel,fieldbackground=panel,foreground=fg,rowheight=22,bordercolor=line)
+        st.configure('Treeview.Heading',background='#2c3340',foreground=fg,relief='flat'); st.map('Treeview.Heading',background=[('active','#3a4354')])
+        st.map('Treeview',background=[('selected',accent)],foreground=[('selected','#111111')])
     def open_settings(self,uri):
         try: os.startfile(uri)
         except OSError as e: self.status.set('Não abriu configurações: '+str(e))
@@ -137,20 +147,22 @@ class App:
             try: self.q.put_nowait(item)
             except queue.Full: pass
     def protect(self):
-        if self.record: return
+        if self.record: self.status.set('Encerre a sessão antes de trocar o jogo protegido.'); return
         selected=self.table.selection()
-        if not selected: return
+        if not selected: self.status.set('Clique no processo do jogo na lista e depois em Proteger.'); return
         pid=int(selected[0]); row=next((x for x in self.rows if x[0]==pid),None)
         if row: self.protected=(row[0],row[2]); self.status.set('Jogo protegido: '+row[1]+' (PID '+str(pid)+')')
+        else: self.status.set('Esse processo já fechou. Selecione de novo.')
     def activate(self, only_monitor=False):
         if self.record: return
+        if self.last is None: messagebox.showinfo('Aguarde','Ainda estou fazendo a primeira leitura (uns 3 segundos). Tente de novo.'); return
         chosen=set() if only_monitor else {n for n,v in self.choices.items() if v.get()}
         if chosen and not self.protected: messagebox.showinfo('Proteção','Selecione o processo do jogo e clique em Proteger antes de fechar apps.'); return
         if self.protected:
             try:
                 if psutil.Process(self.protected[0]).create_time()!=self.protected[1]: raise RuntimeError('PID reutilizado')
             except (psutil.Error,RuntimeError): self.protected=None; messagebox.showwarning('Jogo','Selecione novamente o processo do jogo.'); return
-        if chosen and not messagebox.askyesno('Confirmar','Salve documentos e encerre chamadas. Solicitar fechamento normal dos apps marcados? Apps não serão reabertos automaticamente.'): return
+        if chosen and not messagebox.askyesno('Confirmar','Salve documentos e encerre chamadas.\n\nNavegadores fecham TODAS as janelas abertas (as abas costumam poder ser restauradas). Discord, Spotify e parecidos podem só ir para a bandeja e liberar pouca RAM.\n\nSolicitar fechamento normal dos apps marcados? Eles não serão reabertos automaticamente.'): return
         self.baseline=self.last.ram if self.last else None
         count=0
         if chosen:
@@ -213,9 +225,7 @@ class App:
             alerts=diagnose(s); keys=sorted(alerts,key=alerts.get,reverse=True)
             self.warn.configure(text='\n'.join(k+': '+ADVICE[k] for k in keys[:3]) if keys else 'Sem alertas nas métricas disponíveis; dados ausentes não significam normalidade.')
             # Preserve selection by PID; exact creation time rechecked before action.
-            selection=self.table.selection(); self.table.delete(*self.table.get_children())
-            for pid,name,created,ram in rows[:60]: self.table.insert('', 'end',iid=str(pid),values=(name,pid,f'{ram:.0f}'))
-            if selection and self.table.exists(selection[0]): self.table.selection_set(selection[0])
+            self.refresh_table(rows)
             if self.record:
                 try:
                     new=not self.log.exists()
@@ -229,9 +239,21 @@ class App:
                         ram_used=100*(1-s.ram/total) if total>0 and s.ram is not None else None
                         w.writerow([time.strftime('%Y-%m-%dT%H:%M:%S'),s.ram,s.commit,s.cpu,s.gpu,s.vram,s.temp,s.disk,s.ac,';'.join(keys),cpu_total,ram_used,self.game_name,rss,read,write])
                 except OSError as e: self.deactivate(); self.status.set('Não foi possível salvar CSV: '+str(e))
-        self.root.after(250,self.poll)
+        self.poll_id=self.root.after(250,self.poll)
+    def refresh_table(self,rows):
+        # Atualiza no lugar: a linha selecionada não pula enquanto o usuário escolhe o jogo.
+        current=list(self.table.get_children()); data={str(r[0]):r for r in rows}
+        order=table_order(current,rows,bool(self.table.selection())); wanted=set(order)
+        for iid in current:
+            if iid not in wanted: self.table.delete(iid)
+        for pos,iid in enumerate(order):
+            pid,name,created,ram=data[iid]; values=(name,pid,f'{ram:.0f}')
+            if self.table.exists(iid): self.table.item(iid,values=values); self.table.move(iid,'',pos)
+            else: self.table.insert('',pos,iid=iid,values=values)
     def shutdown(self):
         self.stop.set()
+        try: self.root.after_cancel(self.poll_id)
+        except (AttributeError,tk.TclError): pass
         if self.record:
             self.deactivate()
         self.root.destroy()
