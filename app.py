@@ -5,6 +5,7 @@ from pathlib import Path
 from tkinter import ttk, messagebox
 import psutil
 from core import Sample, diagnose, ADVICE, ALLOW, may_close
+from calibration_ui import open_calibrator
 
 class Perf(ctypes.Structure):
     _fields_=[('cb',wt.DWORD)]+[(n,ctypes.c_size_t) for n in ('CommitTotal','CommitLimit','CommitPeak','PhysicalTotal','PhysicalAvailable','SystemCache','KernelTotal','KernelPaged','KernelNonpaged','PageSize')]+[(n,wt.DWORD) for n in ('HandleCount','ProcessCount','ThreadCount')]
@@ -73,7 +74,7 @@ def collect(use_gpu):
 
 class App:
     def __init__(self,mode):
-        self.mode=mode; self.root=tk.Tk(); self.root.title('Nitro '+mode+' 2.0 | Acer Nitro V15'); self.root.geometry('850x660'); self.root.minsize(680,550)
+        self.mode=mode; self.root=tk.Tk(); self.root.title('Nitro '+mode+' 3.0 | Acer Nitro V15'); self.root.geometry('850x660'); self.root.minsize(680,550)
         self.root.configure(bg='#191c22'); self.stop=threading.Event(); self.q=queue.Queue(maxsize=1); self.use_gpu=threading.Event(); self.record=False; self.baseline=None; self.rows=[]; self.protected=None; self.last=None; self.log=None
         self.dir=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/('Nitro'+mode); self.dir.mkdir(parents=True,exist_ok=True)
         self.head=tk.Label(self.root,text='NITRO / '+mode.upper(),font=('Segoe UI',21,'bold'),bg='#191c22',fg='#ff6464'); self.head.pack(pady=(12,4))
@@ -83,6 +84,7 @@ class App:
         self.gpu=tk.BooleanVar(value=False); ttk.Checkbutton(bar,text='Consultar RTX 4050 (pode acordar GPU)',variable=self.gpu,command=self.toggle_gpu).pack(side='left')
         ttk.Button(bar,text='Abrir Modo de Jogo',command=lambda:self.open_settings('ms-settings:gaming-gamemode')).pack(side='right')
         if mode=='Stabilizer': ttk.Button(bar,text='Gráficos / GPU',command=lambda:self.open_settings('ms-settings:display-advancedgraphics')).pack(side='right')
+        if mode=='Stabilizer': ttk.Button(bar,text='Calibrar jogo',command=lambda:open_calibrator(self.root,self.dir)).pack(side='right',padx=5)
         self.delta=ttk.Label(self.root,text='RAM antes/depois: aguardando sessão'); self.delta.pack()
         self.status=tk.StringVar(value='Nenhum ajuste aplicado.'); ttk.Label(self.root,textvariable=self.status,wraplength=750).pack(fill='x',padx=14,pady=5)
         self.warn=tk.Label(self.root,text='',bg='#191c22',fg='#ffcc80',wraplength=760,justify='left'); self.warn.pack(fill='x',padx=14)
