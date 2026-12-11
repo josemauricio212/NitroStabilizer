@@ -9,6 +9,19 @@ class Tests(unittest.TestCase):
             for flags in itertools.product([False,True],repeat=6):
                 self.assertEqual(may_close(name,{name} if flags[0] else set(),*flags[1:]),name in ALLOW and flags==(True,True,True,True,False,False))
     def test_missing(self): self.assertEqual(diagnose(Sample()),{})
+    def test_nvidia(self):
+        self.assertEqual(parse_nvidia('NVIDIA GeForce RTX 4050 Laptop GPU, 40, 1536, 6144, 61\n'),(40.0,25.0,61.0))
+        self.assertEqual(parse_nvidia('NVIDIA GeForce RTX 3060, 10, 0, 12288, 50'),(10.0,0.0,50.0))
+        self.assertEqual(parse_nvidia('RTX 4050, [N/A], [N/A], [N/A], [N/A]'),(None,None,None))
+        self.assertEqual(parse_nvidia('RTX 4050, 5, 100, 0, 40'),(5.0,None,40.0))
+        for bad in ('',None,'lixo','a,b'): self.assertEqual(parse_nvidia(bad),(None,None,None))
+    def test_table(self):
+        rows=[(3,'c',0,300),(1,'a',0,200),(2,'b',0,100)]
+        self.assertEqual(table_order([],rows,False),['3','1','2'])
+        # Selecionado: a ordem antiga fica; quem saiu some; novo vai para o fim.
+        self.assertEqual(table_order(['1','9','3'],rows,True),['1','3','2'])
+        self.assertEqual(table_order(['1','2','3'],rows[::-1],False),['2','1','3'])
+        self.assertEqual(len(table_order([],[(i,'x',0,i) for i in range(100)],False)),60)
 
 def sweep():
     ram=[None,0,256,511,512,768,1023,1024,2048,8192]

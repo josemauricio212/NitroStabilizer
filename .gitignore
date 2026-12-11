@@ -1,4 +1,6 @@
+*.pyc
 .venv/
 __pycache__/
-*.pyc
 session_*.csv
+test-output.txt
+test-results.json
