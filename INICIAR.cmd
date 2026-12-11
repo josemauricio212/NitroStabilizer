@@ -10,7 +10,11 @@ if errorlevel 1 (
   ".venv\Scripts\python.exe" -m pip install -r requirements.txt
   if errorlevel 1 goto error
 )
-".venv\Scripts\python.exe" main.py
+if /I "%~1"=="canto" (
+  ".venv\Scripts\python.exe" canto.py
+) else (
+  ".venv\Scripts\python.exe" main.py
+)
 if errorlevel 1 goto error
 exit /b 0
 :error
