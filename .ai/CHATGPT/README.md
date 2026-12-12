@@ -1,5 +1,3 @@
-# ChatGPT
+# Relatórios ChatGPT
 
-Pasta do ChatGPT. Registre aqui análises, propostas, decisões de implementação e relatórios, em arquivos `AAAA-MM-DD-assunto.md`.
-
-Para cada relatório, informe: o que foi feito, arquivos alterados, comandos de teste executados com o resultado, e o que ficou só como proposta.
+Um arquivo Markdown por tarefa, com ID, commit, evidências, testes e pendências. Não registrar segredos.
