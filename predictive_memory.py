@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import math
 import os
 import statistics
+import shutil
+import subprocess
 import sys
 import time
 import unittest
@@ -69,7 +71,27 @@ def disk_safe(prev, cur, dt, max_latency=10, max_throughput=100):
     return latency < max_latency and throughput < max_throughput
 
 def same_identity(process, stamp):
-    return process.is_running() and process.create_time() == stamp
+    import psutil
+    try:
+        return process.is_running() and process.create_time() == stamp
+    except (psutil.Error, OSError):
+        return False
+
+def page_space_ok(info, usage=shutil.disk_usage):
+    """Recheck free space on every known pagefile volume; fail closed."""
+    pages = info.get("pagefiles", [])
+    if not pages:
+        return False
+    try:
+        for page in pages:
+            drive = page["drive"]
+            if not isinstance(drive, str) or len(drive) != 1 or drive.upper() not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                return False
+            if usage(drive + ":/").free < 8192*MIB:
+                return False
+        return True
+    except (OSError, KeyError, TypeError):
+        return False
 
 def windows_api():
     import ctypes as c
@@ -139,7 +161,11 @@ def main(args):
     if game.username().casefold() != owner or session(game.pid) != my_session:
         raise SystemExit("Game must belong to your own interactive session.")
     stamp = game.create_time()
-    learner = Learner(game.exe() if args.learn else '', args.learn)
+    try:
+        learner = Learner(game.exe() if args.learn else '', args.learn)
+    except (psutil.Error, OSError):
+        print("Executable unavailable: local learning disabled.", flush=True)
+        learner = Learner('', False)
     targets = {}
     for pid in set(args.background_pid):
         try:
@@ -159,6 +185,8 @@ def main(args):
     recover_ticks = 0
     prevent_ticks = 0
     last_profile = None
+    last_space_check = -math.inf
+    space_ok = False
 
     def battery_mode():
         try:
@@ -184,12 +212,15 @@ def main(args):
                 set_priority(h,old)
                 print("Restored:",pid,flush=True)
         except OSError as e:
+            # Keep the original handle for retry unless exit is confirmed.
             p, born = targets[pid]
-            if same_identity(p,born):
+            try:
+                exited = not p.is_running()
+            except (psutil.Error, OSError):
+                exited = False
+            if not exited:
                 print("Restore failed; retrying while running:",pid,e,flush=True)
                 return
-        finally:
-            pass
         close(h)
         del changed[pid]
 
@@ -209,7 +240,10 @@ def main(args):
                 disk = psutil.disk_io_counters()
             except (RuntimeError,OSError,psutil.Error):
                 disk = None
-            safe = pcy.active and disk_safe(previous,disk,now-last_time,pcy.max_latency,pcy.max_throughput) if last_time is not None else False
+            if now-last_space_check >= 10:
+                space_ok = page_space_ok(info)
+                last_space_check = now
+            safe = pcy.active and space_ok and disk_safe(previous,disk,now-last_time,pcy.max_latency,pcy.max_throughput) if last_time is not None else False
             if not pcy.active:
                 for pid in list(changed):
                     restore(pid)
@@ -236,7 +270,7 @@ def main(args):
             if recover_ticks >= 10 or result.state == "disk_guard":
                 for pid in list(changed):
                     restore(pid)
-            if pcy.active and prevent_ticks >= 3 and now-last_action >= pcy.cooldown:
+            if pcy.active and space_ok and prevent_ticks >= 3 and now-last_action >= pcy.cooldown:
                 last_action = now
                 for pid,(p,born) in targets.items():
                     if pid in excluded or pid in changed:
@@ -256,7 +290,7 @@ def main(args):
                             continue
                         old = get(h)
                         fresh_excluded, fresh_fg = protected()
-                        if pid in fresh_excluded or p.name().casefold() == fresh_fg or battery_mode():
+                        if pid in fresh_excluded or p.name().casefold() == fresh_fg or battery_mode() or not page_space_ok(info):
                             continue
                         if old > 3:
                             set_priority(h,3)
@@ -285,6 +319,38 @@ def main(args):
             learner.save()
 
 class Tests(unittest.TestCase):
+    def test_live_disk_space(self):
+        from types import SimpleNamespace
+        info = {"pagefiles":[{"drive":"C"}]}
+        self.assertTrue(page_space_ok(info,lambda _:SimpleNamespace(free=9000*MIB)))
+        self.assertFalse(page_space_ok(info,lambda _:SimpleNamespace(free=7000*MIB)))
+        self.assertFalse(page_space_ok({"pagefiles":[{"drive":"bad"}]}))
+        def denied(_):
+            raise OSError("unavailable")
+        self.assertFalse(page_space_ok(info,denied))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows API only")
+    def test_native_priority_roundtrip(self):
+        # Only a disposable child owned by the test; never a user's app.
+        session, fg, get, set_priority, open_handle, close = windows_api()
+        with subprocess.Popen([sys.executable,"-c","import time; time.sleep(30)"]) as child:
+            try:
+                h = open_handle(child.pid)
+                try:
+                    old = get(h)
+                    target = 3 if old != 3 else 2
+                    try:
+                        set_priority(h,target)
+                        self.assertEqual(get(h),target)
+                    finally:
+                        set_priority(h,old)
+                    self.assertEqual(get(h),old)
+                finally:
+                    close(h)
+            finally:
+                child.terminate()
+                child.wait(timeout=10)
+
     def test_hardware_tiers(self):
         from adaptive_hardware import reserve_for
         self.assertEqual([reserve_for(n) for n in (4096,8192,16384,32768,65536)],
