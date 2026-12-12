@@ -1,0 +1,18 @@
+{
+  "version": "1.0",
+  "project": "NitroStabilizer",
+  "scope": "Estabilidade de jogos, telemetria e motor preditivo experimental.",
+  "tasks": [
+    {
+      "id": "STAB-001",
+      "title": "Revisar PR #3 do motor preditivo antes de integrar",
+      "status": "open",
+      "owner": "claude",
+      "acceptance": [
+        "Inspecionar branch chatgpt/predictive-memory-engine e PR #3",
+        "Verificar API Windows, rollback, segurança e concorrência",
+        "Rodar testes e reportar limitações; não fazer merge"
+      ]
+    }
+  ]
+}
