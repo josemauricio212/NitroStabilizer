@@ -20,3 +20,6 @@ Python test_core.py: 2 milhões de estados sintéticos do motor de regras, 3 tes
 - Intel PresentMon (medição externa de FPS/frametime): https://game.intel.com/us/intel-presentmon/
 
 Perfil Stabilizer: encerramento automático da sessão quando o processo protegido termina e atalho de configurações gráficas. O novo aplicativo não aplica prioridade ou plano de energia; escolha o perfil no NitroSense manualmente.
+
+## Identidade visual
+Tema minimalista aplicado à interface Tkinter, com cartões de telemetria real. Veja o [manual de marca em PDF](brand/manual-de-marca.pdf), a [prancha de 16 ícones](brand/icons.svg), o [dashboard conceitual](brand/dashboard.html) e as [diretrizes de identidade](brand/README.md). Projeto independente, sem vínculo com Acer.
