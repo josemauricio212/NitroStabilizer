@@ -1,0 +1,25 @@
+name: Predictive memory checks
+on:
+  push:
+    paths:
+      - predictive_memory.py
+      - adaptive_hardware.py
+      - .github/workflows/predictive-memory.yml
+  pull_request:
+    paths:
+      - predictive_memory.py
+      - adaptive_hardware.py
+      - .github/workflows/predictive-memory.yml
+jobs:
+  rules:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m py_compile predictive_memory.py adaptive_hardware.py
+      - run: python predictive_memory.py --self-test
