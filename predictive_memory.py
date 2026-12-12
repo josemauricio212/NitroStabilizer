@@ -10,6 +10,7 @@ import statistics
 import sys
 import time
 import unittest
+from adaptive_hardware import inventory, policy, Learner
 
 MIB = 1024 ** 2
 ALLOWED = {"chrome.exe", "msedge.exe", "firefox.exe", "opera.exe",
@@ -25,7 +26,7 @@ class Decision:
     forecast_mib: float
     slope: float
 
-def decide(history, disk_ok, reserve=RESERVE):
+def decide(history, disk_ok, reserve=RESERVE, recover=RECOVER, critical=512, prior=0):
     """Use actual available memory (including reclaimable cache), not percent used."""
     if len(history) < 8 or history[-1][0] - history[0][0] < 7:
         return Decision("warming", history[-1][1], 0)
@@ -34,20 +35,23 @@ def decide(history, disk_ok, reserve=RESERVE):
     mx, my = statistics.mean(x), statistics.mean(y)
     den = sum((t-mx)**2 for t in x)
     slope = sum((t-mx)*(a-my) for t,a in zip(x,y)) / den if den else 0
-    predicted = max(0, y[-1] + min(0, slope)*HORIZON)
+    rate = max(0, -slope)
+    # Historical rate can amplify a current decline, never trigger alone.
+    rate = max(rate, min(prior, rate*1.5)) if rate >= 1 else rate
+    predicted = max(0, y[-1] - rate*HORIZON)
     if not disk_ok:
         state = "disk_guard"
-    elif y[-1] <= 512:
+    elif y[-1] <= critical:
         state = "critical"
     elif predicted <= reserve or y[-1] <= reserve:
         state = "prevent"
-    elif y[-1] >= RECOVER and predicted >= RECOVER:
+    elif y[-1] >= recover and predicted >= recover:
         state = "recover"
     else:
         state = "hold"
     return Decision(state, predicted, slope)
 
-def disk_safe(prev, cur, dt):
+def disk_safe(prev, cur, dt, max_latency=10, max_throughput=100):
     """Aggregate disk I/O guard, not an SSD-specific measurement."""
     if prev is None or cur is None or dt <= 0:
         return False
@@ -62,7 +66,7 @@ def disk_safe(prev, cur, dt):
     ops = d["read_count"] + d["write_count"]
     latency = (d["read_time"] + d["write_time"])/ops if ops else 0
     throughput = (d["read_bytes"] + d["write_bytes"])/MIB/dt
-    return latency < 10 and throughput < 100
+    return latency < max_latency and throughput < max_throughput
 
 def same_identity(process, stamp):
     return process.is_running() and process.create_time() == stamp
@@ -122,6 +126,11 @@ def main(args):
     if sys.platform != "win32":
         raise SystemExit("Windows 11 required; use --self-test on other systems.")
     import psutil
+    info = inventory()
+    total = psutil.virtual_memory().total / MIB
+    print('Hardware:', info, 'usable RAM MiB:', round(total), flush=True)
+    if args.hardware_info:
+        return
     session, foreground, get, set_priority, open_handle, close = windows_api()
     me = psutil.Process()
     game = psutil.Process(args.game_pid)
@@ -130,6 +139,7 @@ def main(args):
     if game.username().casefold() != owner or session(game.pid) != my_session:
         raise SystemExit("Game must belong to your own interactive session.")
     stamp = game.create_time()
+    learner = Learner(game.exe() if args.learn else '', args.learn)
     targets = {}
     for pid in set(args.background_pid):
         try:
@@ -148,6 +158,14 @@ def main(args):
     last_action = -math.inf
     recover_ticks = 0
     prevent_ticks = 0
+    last_profile = None
+
+    def battery_mode():
+        try:
+            battery = psutil.sensors_battery()
+            return battery is not None and battery.power_plugged is not True
+        except (OSError, RuntimeError, psutil.Error):
+            return True
 
     def protected():
         # Fail closed if foreground or game process tree cannot be inspected.
@@ -181,14 +199,26 @@ def main(args):
         while same_identity(game,stamp):
             now = time.monotonic()
             avail = psutil.virtual_memory().available/MIB
+            pcy = policy(total, info, args.profile, battery_mode())
+            if pcy != last_profile:
+                history.clear()
+                recover_ticks = prevent_ticks = 0
+                print('Policy:', pcy, flush=True)
+                last_profile = pcy
             try:
                 disk = psutil.disk_io_counters()
             except (RuntimeError,OSError,psutil.Error):
                 disk = None
-            safe = disk_safe(previous,disk,now-last_time) if last_time is not None else False
+            safe = pcy.active and disk_safe(previous,disk,now-last_time,pcy.max_latency,pcy.max_throughput) if last_time is not None else False
+            if not pcy.active:
+                for pid in list(changed):
+                    restore(pid)
             previous,last_time = disk,now
             history.append((now,avail))
-            result = decide(history,safe)
+            result = decide(history,safe,pcy.reserve,pcy.recover,pcy.critical,learner.prior)
+            # Train only on sessions that do not apply interventions.
+            if not args.apply and result.state != 'warming':
+                learner.observe(result.slope)
             print(f"{result.state}: available={avail:.0f} MiB; forecast60s={result.forecast_mib:.0f} MiB; slope={result.slope:.1f} MiB/s",flush=True)
             try:
                 excluded, fg_name = protected()
@@ -199,14 +229,14 @@ def main(args):
             except (psutil.Error,OSError):
                 for pid in list(changed):
                     restore(pid)
-                time.sleep(1)
+                time.sleep(pcy.interval)
                 continue
             recover_ticks = recover_ticks+1 if result.state == "recover" else 0
             prevent_ticks = prevent_ticks+1 if result.state in ("prevent","critical") else 0
             if recover_ticks >= 10 or result.state == "disk_guard":
                 for pid in list(changed):
                     restore(pid)
-            if prevent_ticks >= 3 and now-last_action >= COOLDOWN:
+            if pcy.active and prevent_ticks >= 3 and now-last_action >= pcy.cooldown:
                 last_action = now
                 for pid,(p,born) in targets.items():
                     if pid in excluded or pid in changed:
@@ -225,6 +255,9 @@ def main(args):
                         if not same_identity(p,born):
                             continue
                         old = get(h)
+                        fresh_excluded, fresh_fg = protected()
+                        if pid in fresh_excluded or p.name().casefold() == fresh_fg or battery_mode():
+                            continue
                         if old > 3:
                             set_priority(h,3)
                             changed[pid] = (h,old)
@@ -236,7 +269,7 @@ def main(args):
                     finally:
                         if h:
                             close(h)
-            time.sleep(1)
+            time.sleep(pcy.interval)
     except (KeyboardInterrupt,psutil.NoSuchProcess):
         pass
     finally:
@@ -248,8 +281,42 @@ def main(args):
         for pid,(h,old) in changed.items():
             print("Priority may remain changed until process restart:",pid,flush=True)
             close(h)
+        if not args.apply:
+            learner.save()
 
 class Tests(unittest.TestCase):
+    def test_hardware_tiers(self):
+        from adaptive_hardware import reserve_for
+        self.assertEqual([reserve_for(n) for n in (4096,8192,16384,32768,65536)],
+                         [768,1536,2048,3072,4096])
+    def test_profiles(self):
+        info = {"manufacturer":"Acer","model":"Nitro ANV15","pagefiles":[{"kind":"nvme","free_mib":30000}]}
+        p = policy(8192,info)
+        self.assertTrue(p.active)
+        self.assertEqual(p.profile,"acer")
+        self.assertEqual(p.cooldown,25)
+        self.assertFalse(policy(8192,info,on_battery=True).active)
+        self.assertFalse(policy(8192,info,"safe").active)
+        self.assertEqual(policy(8192,info,"universal").profile,"universal")
+    def test_unknown_storage(self):
+        self.assertFalse(policy(8192,{}).active)
+    def test_disk_profiles(self):
+        for kind in ("hdd","external","unknown"):
+            self.assertFalse(policy(8192,{"pagefiles":[{"kind":kind,"free_mib":30000}]}).active)
+        self.assertTrue(policy(8192,{"pagefiles":[{"kind":"ssd","free_mib":30000}]}).active)
+        self.assertFalse(policy(8192,{"pagefiles":[{"kind":"nvme","free_mib":1000}]}).active)
+    def test_learning_no_decline(self):
+        self.assertEqual(decide([(i,2500) for i in range(15)],True,prior=128).state,"recover")
+    def test_learning_local(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as d:
+            a = Learner("example.exe",True,d)
+            for _ in range(60):
+                a.observe(-20)
+            a.save()
+            self.assertEqual(Learner("example.exe",True,d).prior,20)
+            self.assertEqual(Learner("other.exe",True,d).prior,0)
+            self.assertEqual(Learner("example.exe",False,d).prior,0)
     def test_predict(self):
         h = [(i,2500-i*25) for i in range(15)]
         self.assertEqual(decide(h,True).state,"prevent")
@@ -279,10 +346,13 @@ if __name__ == "__main__":
     parser.add_argument("--game-pid",type=int)
     parser.add_argument("--background-pid",type=int,action="append",default=[])
     parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--profile",choices=["auto","acer","universal","battery","safe"],default="auto")
+    parser.add_argument("--hardware-info",action="store_true")
+    parser.add_argument("--learn",action="store_true",help="Opt-in local learning from observation sessions")
     args = parser.parse_args()
     if args.self_test:
         unittest.main(argv=[sys.argv[0]])
     else:
-        if not args.game_pid:
+        if not args.game_pid and not args.hardware_info:
             parser.error("--game-pid is required")
         main(args)
