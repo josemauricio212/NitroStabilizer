@@ -3,6 +3,7 @@ import csv, ctypes, os, queue, shutil, subprocess, threading, time, tkinter as t
 from ctypes import wintypes as wt
 from pathlib import Path
 from tkinter import ttk, messagebox
+import nitro_theme as brand
 import psutil
 from core import Sample, diagnose, ADVICE, ALLOW, may_close
 
@@ -73,19 +74,31 @@ def collect(use_gpu):
 
 class App:
     def __init__(self,mode):
-        self.mode=mode; self.root=tk.Tk(); self.root.title('Nitro '+mode+' 2.0 | Acer Nitro V15'); self.root.geometry('850x660'); self.root.minsize(680,550)
-        self.root.configure(bg='#191c22'); self.stop=threading.Event(); self.q=queue.Queue(maxsize=1); self.use_gpu=threading.Event(); self.record=False; self.baseline=None; self.rows=[]; self.protected=None; self.last=None; self.log=None
+        self.mode=mode; self.root=tk.Tk(); self.root.title('Nitro'+mode+' 2.0 | Monitor local'); self.root.geometry('960x780'); self.root.minsize(820,650)
+        brand.configure(self.root); self.stop=threading.Event(); self.q=queue.Queue(maxsize=1); self.use_gpu=threading.Event(); self.record=False; self.baseline=None; self.rows=[]; self.protected=None; self.last=None; self.log=None
         self.dir=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/('Nitro'+mode); self.dir.mkdir(parents=True,exist_ok=True)
-        self.head=tk.Label(self.root,text='NITRO / '+mode.upper(),font=('Segoe UI',21,'bold'),bg='#191c22',fg='#ff6464'); self.head.pack(pady=(12,4))
+        header=ttk.Frame(self.root); header.pack(fill='x',padx=14,pady=(12,4))
+        self.head=tk.Label(header,text='Nitro'+mode,font=('Segoe UI',23,'bold'),bg=brand.BG,fg=brand.TEXT); self.head.pack(side='left')
+        ttk.Label(header,text=' /  MONITOR LOCAL',style='Muted.TLabel').pack(side='left',padx=12)
+        tk.Frame(self.root,bg=brand.RED,height=2).pack(fill='x',padx=14,pady=(0,8))
         ttk.Label(self.root,text='Perfil 8 GB: pressão de memória e comparação antes/depois' if mode=='RAMControl' else 'Perfil RTX 4050: diagnóstico geral, sessão e telemetria').pack()
-        self.metrics=tk.Label(self.root,text='Coletando dados…',font=('Segoe UI',12),bg='#191c22',fg='white',justify='left'); self.metrics.pack(pady=8)
+        cards=ttk.Frame(self.root); cards.pack(fill='x',padx=14,pady=8)
+        self.metric_cards={}
+        for i,(key,label) in enumerate([('ram','RAM disponível'),('commit','Commit'),('cpu','CPU pico lógico'),('gpu','GPU'),('vram','VRAM'),('temp','GPU °C'),('disk','Disco livre'),('power','Energia')]):
+            cards.columnconfigure(i%4,weight=1,uniform='metrics')
+            cell=tk.Frame(cards,bg=brand.PANEL,highlightthickness=1,highlightbackground=brand.BORDER)
+            cell.grid(row=i//4,column=i%4,sticky='nsew',padx=3,pady=3)
+            tk.Label(cell,text=label,bg=brand.PANEL,fg=brand.MUTED,font=('Segoe UI',9)).pack(anchor='w',padx=10,pady=(5,0))
+            value=tk.Label(cell,text='N/D',bg=brand.PANEL,fg=brand.TEXT,font=('Segoe UI',15,'bold'))
+            value.pack(anchor='w',padx=10,pady=(0,5))
+            self.metric_cards[key]=value
         bar=ttk.Frame(self.root); bar.pack(fill='x',padx=14)
         self.gpu=tk.BooleanVar(value=False); ttk.Checkbutton(bar,text='Consultar RTX 4050 (pode acordar GPU)',variable=self.gpu,command=self.toggle_gpu).pack(side='left')
         ttk.Button(bar,text='Abrir Modo de Jogo',command=lambda:self.open_settings('ms-settings:gaming-gamemode')).pack(side='right')
         if mode=='Stabilizer': ttk.Button(bar,text='Gráficos / GPU',command=lambda:self.open_settings('ms-settings:display-advancedgraphics')).pack(side='right')
         self.delta=ttk.Label(self.root,text='RAM antes/depois: aguardando sessão'); self.delta.pack()
         self.status=tk.StringVar(value='Nenhum ajuste aplicado.'); ttk.Label(self.root,textvariable=self.status,wraplength=750).pack(fill='x',padx=14,pady=5)
-        self.warn=tk.Label(self.root,text='',bg='#191c22',fg='#ffcc80',wraplength=760,justify='left'); self.warn.pack(fill='x',padx=14)
+        self.warn=tk.Label(self.root,text='',bg=brand.BG,fg='#ffcc80',wraplength=760,justify='left'); self.warn.pack(fill='x',padx=14)
         ttk.Label(self.root,text='Processos da sua conta • RAM residente por processo (não somar como RAM total)').pack(anchor='w',padx=14)
         self.table=ttk.Treeview(self.root,columns=('name','pid','ram'),show='headings',selectmode='browse',height=8)
         for c,t,w in [('name','Processo',300),('pid','PID',90),('ram','RAM (MiB)',100)]: self.table.heading(c,text=t); self.table.column(c,width=w)
@@ -97,7 +110,7 @@ class App:
         for i,name in enumerate(sorted(ALLOW)):
             v=tk.BooleanVar(value=False); self.choices[name]=v; ttk.Checkbutton(apps,text=name.removesuffix('.exe'),variable=v).grid(row=i//5,column=i%5,sticky='w',padx=5)
         bottom=ttk.Frame(self.root); bottom.pack(fill='x',padx=14,pady=8)
-        self.start=ttk.Button(bottom,text='Ativar modo Gamer / registrar',command=self.activate); self.start.pack(side='left')
+        self.start=ttk.Button(bottom,text='Ativar modo Gamer / registrar',style='Accent.TButton',command=self.activate); self.start.pack(side='left')
         self.end=ttk.Button(bottom,text='Encerrar sessão',command=self.deactivate,state='disabled'); self.end.pack(side='left',padx=8)
         ttk.Label(bottom,text='Sem encerramento forçado • sem limpeza de cache').pack(side='right')
         self.root.protocol('WM_DELETE_WINDOW',self.shutdown); threading.Thread(target=self.worker,daemon=True).start(); self.root.after(250,self.poll)
@@ -147,7 +160,10 @@ class App:
         elif item is not None:
             s,total,rows,_=item; self.rows=rows; self.last=s
             def fmt(x,unit='%'): return 'N/D' if x is None else f'{x:.0f}{unit}'
-            self.metrics.configure(text=f'RAM disponível: {fmt(s.ram," MiB")} / {total:.0f} MiB   |   Commit: {fmt(s.commit)}\nCPU pico lógico: {fmt(s.cpu)}   |   GPU: {fmt(s.gpu)}   |   VRAM: {fmt(s.vram)}   |   GPU: {fmt(s.temp," °C")}\nSSD livre: {fmt(s.disk," GiB")}   |   Tomada: {"Sim" if s.ac is True else "Não" if s.ac is False else "N/D"}')
+            values={'ram':fmt(s.ram/1024 if s.ram is not None else None,' GiB'), 'commit':fmt(s.commit), 'cpu':fmt(s.cpu), 'gpu':fmt(s.gpu), 'vram':fmt(s.vram), 'temp':fmt(s.temp,' °C'), 'disk':fmt(s.disk,' GiB'), 'power':'Tomada' if s.ac is True else 'Bateria' if s.ac is False else 'N/D'}
+            if s.ram is not None:
+                values['ram']=f'{s.ram/1024:.1f} / {total/1024:.1f} GiB'
+            for key,value in values.items(): self.metric_cards[key].configure(text=value)
             if self.record and self.baseline is not None and s.ram is not None:
                 self.delta.configure(text=f'RAM disponível antes: {self.baseline:.0f} MiB | agora: {s.ram:.0f} MiB | diferença: {s.ram-self.baseline:+.0f} MiB (não é ganho causal)')
             if self.record and self.mode=='Stabilizer' and self.protected:
